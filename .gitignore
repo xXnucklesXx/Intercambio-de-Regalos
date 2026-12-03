@@ -1,0 +1,8 @@
+__pycache__/
+*.py[cod]
+gifts.db
+gifts.db-journal
+gifts.db-wal
+gifts.db-shm
+.env
+.DS_Store
