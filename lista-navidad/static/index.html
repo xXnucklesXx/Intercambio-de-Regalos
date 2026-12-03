@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lista de Regalos de Navidad</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="snow-layer" aria-hidden="true"></div>
+
+  <div class="page-shell">
+    <header class="hero">
+      <div class="hero-top">
+        <div class="live-pill" id="liveStatus" title="Actualización en tiempo real">
+          <span class="live-dot"></span>
+          <span id="liveStatusText">Conectando...</span>
+        </div>
+        <button type="button" class="btn-share" id="shareBtn">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
+            <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
+          </svg>
+          Copiar enlace
+        </button>
+      </div>
+
+      <div class="hero-content">
+        <p class="hero-eyebrow">Navidad 2026 &middot; Lista compartida</p>
+        <h1>¿Qué regalos quiero para Navidad?</h1>
+        <p class="hero-subtitle">
+          Escribe tus deseos, edítalos cuando quieras y mira lo que piden los demás. Todos pueden ver y editar en tiempo real.
+        </p>
+      </div>
+
+      <div class="hero-stats">
+        <div class="stat-chip">
+          <strong id="giftCount">0</strong>
+          <span>regalos en la lista</span>
+        </div>
+        <div class="stat-chip">
+          <strong id="peopleCount">0</strong>
+          <span>personas participando</span>
+        </div>
+      </div>
+    </header>
+
+    <main class="main-content">
+      <section class="composer-card" aria-labelledby="composerHeading">
+        <div class="section-header">
+          <h2 id="composerHeading">Agregar un regalo</h2>
+          <span class="section-hint">Sin contraseña &middot; Visible para todos</span>
+        </div>
+
+        <form id="giftForm" class="gift-form" autocomplete="off">
+          <div class="form-row">
+            <div class="field">
+              <label for="personInput">Tu nombre</label>
+              <input
+                type="text"
+                id="personInput"
+                name="person"
+                list="peopleDatalist"
+                placeholder="Ej. María, Carlos, Mamá..."
+                maxlength="60"
+                required
+              />
+              <datalist id="peopleDatalist"></datalist>
+            </div>
+
+            <div class="field field-grow">
+              <label for="giftInput">¿Qué regalo quieres?</label>
+              <input
+                type="text"
+                id="giftInput"
+                name="gift"
+                placeholder="Ej. Audífonos inalámbricos, suéter verde, libro..."
+                maxlength="160"
+                required
+              />
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="notesInput">Notas <span class="optional">(opcional: talla, color, tienda o link)</span></label>
+            <textarea
+              id="notesInput"
+              name="notes"
+              rows="2"
+              maxlength="500"
+              placeholder="Ej. Talla M, color negro o beige..."
+            ></textarea>
+          </div>
+
+          <div class="form-actions">
+            <p class="form-error" id="formError" role="alert" hidden></p>
+            <button type="submit" class="btn-primary" id="submitBtn">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 5v14M5 12h14"/>
+              </svg>
+              Agregar a la lista
+            </button>
+          </div>
+        </form>
+      </section>
+
+      <section class="list-section" aria-labelledby="listHeading">
+        <div class="list-toolbar">
+          <div class="list-title-row">
+            <h2 id="listHeading">Lista de deseos</h2>
+            <div class="search-box">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="11" cy="11" r="8"/>
+                <path d="m21 21-4.3-4.3"/>
+              </svg>
+              <input
+                type="search"
+                id="searchInput"
+                placeholder="Buscar persona o regalo..."
+                aria-label="Buscar persona o regalo"
+              />
+            </div>
+          </div>
+
+          <div class="filter-pills" id="filterPills" role="tablist" aria-label="Filtrar por persona"></div>
+        </div>
+
+        <div id="giftsGrid" class="gifts-grid" aria-live="polite"></div>
+
+        <div id="emptyState" class="empty-state" hidden>
+          <div class="empty-icon" aria-hidden="true">🎁</div>
+          <h3 id="emptyTitle">Todavía no hay regalos en la lista</h3>
+          <p id="emptyDesc">Sé la primera persona en escribir qué te gustaría recibir esta Navidad.</p>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Modal para editar regalo -->
+  <div class="modal-backdrop" id="editModal" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="editModalTitle">
+      <div class="modal-header">
+        <h3 id="editModalTitle">Editar regalo</h3>
+        <button type="button" class="icon-btn" id="closeEditModal" aria-label="Cerrar">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M18 6 6 18M6 6l12 12"/>
+          </svg>
+        </button>
+      </div>
+
+      <form id="editForm" class="gift-form" autocomplete="off">
+        <input type="hidden" id="editId" />
+        <div class="field">
+          <label for="editPerson">Nombre de la persona</label>
+          <input type="text" id="editPerson" list="peopleDatalist" maxlength="60" required />
+        </div>
+        <div class="field">
+          <label for="editGift">Regalo</label>
+          <input type="text" id="editGift" maxlength="160" required />
+        </div>
+        <div class="field">
+          <label for="editNotes">Notas <span class="optional">(opcional)</span></label>
+          <textarea id="editNotes" rows="3" maxlength="500"></textarea>
+        </div>
+        <p class="form-error" id="editError" role="alert" hidden></p>
+        <div class="modal-actions">
+          <button type="button" class="btn-secondary" id="cancelEditBtn">Cancelar</button>
+          <button type="submit" class="btn-primary" id="saveEditBtn">Guardar cambios</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal de confirmación para borrar -->
+  <div class="modal-backdrop" id="deleteModal" hidden>
+    <div class="modal modal-sm" role="dialog" aria-modal="true" aria-labelledby="deleteModalTitle">
+      <div class="modal-header">
+        <h3 id="deleteModalTitle">¿Borrar este regalo?</h3>
+        <button type="button" class="icon-btn" id="closeDeleteModal" aria-label="Cerrar">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M18 6 6 18M6 6l12 12"/>
+          </svg>
+        </button>
+      </div>
+      <p class="delete-desc" id="deleteModalDesc"></p>
+      <div class="modal-actions">
+        <button type="button" class="btn-secondary" id="cancelDeleteBtn">Cancelar</button>
+        <button type="button" class="btn-danger" id="confirmDeleteBtn">Sí, borrar</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
