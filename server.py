@@ -14,8 +14,14 @@ from urllib.parse import urlparse
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
 DB_PATH = Path(os.environ.get("DB_PATH", str(BASE_DIR / "gifts.db")))
+DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
+USE_POSTGRES = DATABASE_URL.startswith(("postgres://", "postgresql://"))
 PORT = int(os.environ.get("PORT", "8000"))
 HOST = os.environ.get("HOST", "0.0.0.0")
+
+if USE_POSTGRES:
+    import psycopg
+    from psycopg.rows import dict_row
 
 db_lock = threading.Lock()
 sse_lock = threading.Lock()
@@ -26,15 +32,37 @@ def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def get_connection() -> sqlite3.Connection:
+def get_sqlite_connection() -> sqlite3.Connection:
     conn = sqlite3.connect(DB_PATH, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     return conn
 
 
+def get_pg_connection():
+    return psycopg.connect(DATABASE_URL, row_factory=dict_row)
+
+
 def init_db() -> None:
+    if USE_POSTGRES:
+        with get_pg_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS gifts (
+                        id SERIAL PRIMARY KEY,
+                        person TEXT NOT NULL,
+                        gift TEXT NOT NULL,
+                        notes TEXT NOT NULL DEFAULT '',
+                        created_at TEXT NOT NULL,
+                        updated_at TEXT NOT NULL
+                    )
+                    """
+                )
+            conn.commit()
+        return
+
     with db_lock:
-        conn = get_connection()
+        conn = get_sqlite_connection()
         try:
             conn.execute(
                 """
@@ -67,8 +95,16 @@ def broadcast_update(action: str, gift_id: int | None = None) -> None:
 
 
 def list_gifts() -> list[dict]:
+    if USE_POSTGRES:
+        with get_pg_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT id, person, gift, notes, created_at, updated_at FROM gifts ORDER BY id DESC"
+                )
+                return list(cur.fetchall())
+
     with db_lock:
-        conn = get_connection()
+        conn = get_sqlite_connection()
         try:
             rows = conn.execute(
                 "SELECT id, person, gift, notes, created_at, updated_at FROM gifts ORDER BY id DESC"
@@ -80,58 +116,97 @@ def list_gifts() -> list[dict]:
 
 def create_gift(person: str, gift: str, notes: str) -> dict:
     ts = now_iso()
-    with db_lock:
-        conn = get_connection()
-        try:
-            cur = conn.execute(
-                "INSERT INTO gifts (person, gift, notes, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
-                (person, gift, notes, ts, ts),
-            )
+    if USE_POSTGRES:
+        with get_pg_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO gifts (person, gift, notes, created_at, updated_at)
+                    VALUES (%s, %s, %s, %s, %s)
+                    RETURNING id, person, gift, notes, created_at, updated_at
+                    """,
+                    (person, gift, notes, ts, ts),
+                )
+                item = dict(cur.fetchone())
             conn.commit()
-            gift_id = cur.lastrowid
-            row = conn.execute(
-                "SELECT id, person, gift, notes, created_at, updated_at FROM gifts WHERE id = ?",
-                (gift_id,),
-            ).fetchone()
-            item = dict(row)
-        finally:
-            conn.close()
+    else:
+        with db_lock:
+            conn = get_sqlite_connection()
+            try:
+                cur = conn.execute(
+                    "INSERT INTO gifts (person, gift, notes, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+                    (person, gift, notes, ts, ts),
+                )
+                conn.commit()
+                gift_id = cur.lastrowid
+                row = conn.execute(
+                    "SELECT id, person, gift, notes, created_at, updated_at FROM gifts WHERE id = ?",
+                    (gift_id,),
+                ).fetchone()
+                item = dict(row)
+            finally:
+                conn.close()
     broadcast_update("create", item["id"])
     return item
 
 
 def update_gift(gift_id: int, person: str, gift: str, notes: str) -> dict | None:
     ts = now_iso()
-    with db_lock:
-        conn = get_connection()
-        try:
-            cur = conn.execute(
-                "UPDATE gifts SET person = ?, gift = ?, notes = ?, updated_at = ? WHERE id = ?",
-                (person, gift, notes, ts, gift_id),
-            )
+    if USE_POSTGRES:
+        with get_pg_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    UPDATE gifts
+                    SET person = %s, gift = %s, notes = %s, updated_at = %s
+                    WHERE id = %s
+                    RETURNING id, person, gift, notes, created_at, updated_at
+                    """,
+                    (person, gift, notes, ts, gift_id),
+                )
+                row = cur.fetchone()
             conn.commit()
-            if cur.rowcount == 0:
+            if row is None:
                 return None
-            row = conn.execute(
-                "SELECT id, person, gift, notes, created_at, updated_at FROM gifts WHERE id = ?",
-                (gift_id,),
-            ).fetchone()
             item = dict(row)
-        finally:
-            conn.close()
+    else:
+        with db_lock:
+            conn = get_sqlite_connection()
+            try:
+                cur = conn.execute(
+                    "UPDATE gifts SET person = ?, gift = ?, notes = ?, updated_at = ? WHERE id = ?",
+                    (person, gift, notes, ts, gift_id),
+                )
+                conn.commit()
+                if cur.rowcount == 0:
+                    return None
+                row = conn.execute(
+                    "SELECT id, person, gift, notes, created_at, updated_at FROM gifts WHERE id = ?",
+                    (gift_id,),
+                ).fetchone()
+                item = dict(row)
+            finally:
+                conn.close()
     broadcast_update("update", gift_id)
     return item
 
 
 def delete_gift(gift_id: int) -> bool:
-    with db_lock:
-        conn = get_connection()
-        try:
-            cur = conn.execute("DELETE FROM gifts WHERE id = ?", (gift_id,))
+    if USE_POSTGRES:
+        with get_pg_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute("DELETE FROM gifts WHERE id = %s", (gift_id,))
+                deleted = cur.rowcount > 0
             conn.commit()
-            deleted = cur.rowcount > 0
-        finally:
-            conn.close()
+    else:
+        with db_lock:
+            conn = get_sqlite_connection()
+            try:
+                cur = conn.execute("DELETE FROM gifts WHERE id = ?", (gift_id,))
+                conn.commit()
+                deleted = cur.rowcount > 0
+            finally:
+                conn.close()
     if deleted:
         broadcast_update("delete", gift_id)
     return deleted
@@ -159,7 +234,6 @@ class WishlistHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     def log_message(self, format: str, *args) -> None:
-        # Keep console output concise
         print(f"[{self.log_date_time_string()}] {self.address_string()} - {format % args}")
 
     def send_json(self, payload: dict | list, status: int = HTTPStatus.OK) -> None:
@@ -227,7 +301,6 @@ class WishlistHandler(BaseHTTPRequestHandler):
                     self.wfile.write(chunk)
                     self.wfile.flush()
                 except queue.Empty:
-                    # Heartbeat to keep connection open
                     self.wfile.write(b": keepalive\n\n")
                     self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
@@ -258,7 +331,7 @@ class WishlistHandler(BaseHTTPRequestHandler):
         elif path == "/api/events":
             self.handle_sse()
         elif path == "/api/health":
-            self.send_json({"status": "ok"})
+            self.send_json({"status": "ok", "storage": "postgres" if USE_POSTGRES else "sqlite"})
         else:
             self.send_error(HTTPStatus.NOT_FOUND, "Ruta no encontrada")
 
@@ -322,7 +395,8 @@ class WishlistHandler(BaseHTTPRequestHandler):
 def main() -> None:
     init_db()
     server = ThreadingHTTPServer((HOST, PORT), WishlistHandler)
-    print(f"Lista de Navidad corriendo en http://localhost:{PORT}")
+    storage_name = "PostgreSQL" if USE_POSTGRES else f"SQLite ({DB_PATH})"
+    print(f"Lista de Navidad corriendo en http://localhost:{PORT} usando {storage_name}")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
